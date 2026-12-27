@@ -74,6 +74,18 @@ static const byte rcon[11] = {
 0x00,0x01,0x02,0x04,0x08,0x10,0x20,0x40,0x80,0x1b,0x36
 };
 
+byte gfMul(byte a, byte b) {
+    byte p = 0;
+    for (int i = 0; i < 8; i++) {
+        if (b & 1) p ^= a;
+        byte hi = a & 0x80;
+        a <<= 1;
+        if (hi) a ^= 0x1b;
+        b >>= 1;
+    }
+    return p;
+}
+
 byte xtime(byte x) {
     return (byte)((x << 1) ^ (((x >> 7) & 1) * 0x1b));
 }
@@ -128,21 +140,20 @@ void invShiftRows(byte state[16]) {
 void mixColumns(byte state[16]) {
     for (int i = 0; i < 4; i++) {
         byte a0 = state[i*4], a1 = state[i*4+1], a2 = state[i*4+2], a3 = state[i*4+3];
-        byte t = a0 ^ a1 ^ a2 ^ a3;
-        state[i*4]   ^= t ^ xtime(a0 ^ a1);
-        state[i*4+1] ^= t ^ xtime(a1 ^ a2);
-        state[i*4+2] ^= t ^ xtime(a2 ^ a3);
-        state[i*4+3] ^= t ^ xtime(a3 ^ a0);
+        state[i*4]   = gfMul(a0,2) ^ gfMul(a1,3) ^ a2 ^ a3;
+        state[i*4+1] = a0 ^ gfMul(a1,2) ^ gfMul(a2,3) ^ a3;
+        state[i*4+2] = a0 ^ a1 ^ gfMul(a2,2) ^ gfMul(a3,3);
+        state[i*4+3] = gfMul(a0,3) ^ a1 ^ a2 ^ gfMul(a3,2);
     }
 }
 
 void invMixColumns(byte state[16]) {
     for (int i = 0; i < 4; i++) {
         byte a0 = state[i*4], a1 = state[i*4+1], a2 = state[i*4+2], a3 = state[i*4+3];
-        state[i*4]   = (byte)((0x0e * a0) ^ (0x0b * a1) ^ (0x0d * a2) ^ (0x09 * a3));
-        state[i*4+1] = (byte)((0x09 * a0) ^ (0x0e * a1) ^ (0x0b * a2) ^ (0x0d * a3));
-        state[i*4+2] = (byte)((0x0d * a0) ^ (0x09 * a1) ^ (0x0e * a2) ^ (0x0b * a3));
-        state[i*4+3] = (byte)((0x0b * a0) ^ (0x0d * a1) ^ (0x09 * a2) ^ (0x0e * a3));
+        state[i*4]   = gfMul(a0,14) ^ gfMul(a1,11) ^ gfMul(a2,13) ^ gfMul(a3,9);
+        state[i*4+1] = gfMul(a0,9)  ^ gfMul(a1,14) ^ gfMul(a2,11) ^ gfMul(a3,13);
+        state[i*4+2] = gfMul(a0,13) ^ gfMul(a1,9)  ^ gfMul(a2,14) ^ gfMul(a3,11);
+        state[i*4+3] = gfMul(a0,11) ^ gfMul(a1,13) ^ gfMul(a2,9)  ^ gfMul(a3,14);
     }
 }
 
@@ -172,7 +183,6 @@ void aesDecryptBlock(const byte in[16], byte out[16], const byte roundKey[176]) 
     memcpy(out, state, 16);
 }
 
-// --- CRC32 ---
 unsigned int crc32(const string& data) {
     unsigned int crc = 0xFFFFFFFF;
     for (size_t i = 0; i < data.size(); i++) {
@@ -201,7 +211,6 @@ unsigned int bytesToUint(const string& s) {
            ((unsigned int)(unsigned char)s[3] << 24);
 }
 
-// --- 5x7 FONT ---
 const unsigned char FONT5X7[][5] = {
     {0x00,0x00,0x00,0x00,0x00},{0x7E,0x11,0x11,0x11,0x7E},{0x7F,0x49,0x49,0x49,0x36},
     {0x3E,0x41,0x41,0x41,0x22},{0x7F,0x41,0x41,0x22,0x1C},{0x7F,0x49,0x49,0x49,0x41},
@@ -226,7 +235,6 @@ int charToFontIndex(char c) {
     return 0;
 }
 
-// --- 1. VISIBLE WATERMARK ---
 void addVisibleWatermark(const string& inputFile, const string& outputFile, const string& text) {
     ifstream in(inputFile.c_str(), ios::binary);
     if (!in) { cout << "[!] Cannot open input file.\n"; return; }
@@ -240,15 +248,19 @@ void addVisibleWatermark(const string& inputFile, const string& outputFile, cons
     in.read((char*)pixelData.data(), pixelData.size());
     in.close();
 
-    int bannerH = 30; if (bannerH > height) bannerH = height;
+    int bannerH = 60;
+    if (bannerH > height) bannerH = height;
+
     for (int y = 0; y < bannerH; y++)
         for (int x = 0; x < width; x++) {
             int idx = y * rowSize + x * 3;
             pixelData[idx] = 40; pixelData[idx+1] = 20; pixelData[idx+2] = 20;
         }
 
-    int scale = 2, charW = 5 * scale + scale;
-    int startX = 10, startY = (bannerH - 7 * scale) / 2;
+    int scale = 3;
+    int charW = 5 * scale + scale;
+    int startX = 10;
+    int startY = (bannerH - 7 * scale) / 2;
     if (startY < 2) startY = 2;
 
     for (size_t i = 0; i < text.size(); i++) {
@@ -260,7 +272,7 @@ void addVisibleWatermark(const string& inputFile, const string& outputFile, cons
                     for (int sx = 0; sx < scale; sx++)
                         for (int sy = 0; sy < scale; sy++) {
                             int px = startX + (int)i * charW + col * scale + sx;
-                            int py = startY + row * scale + sy;
+                            int py = startY + (6 - row) * scale + sy;
                             if (px >= 0 && px < width && py >= 0 && py < bannerH) {
                                 int idx = py * rowSize + px * 3;
                                 pixelData[idx] = 255; pixelData[idx+1] = 255; pixelData[idx+2] = 255;
@@ -277,7 +289,6 @@ void addVisibleWatermark(const string& inputFile, const string& outputFile, cons
     cout << "[+] Visible watermark saved to: " << outputFile << endl;
 }
 
-// --- 2. ENCRYPTED INVISIBLE ---
 void hideInvisibleWatermark(const string& inputFile, const string& outputFile, const string& secret, const string& keyStr) {
     ifstream in(inputFile.c_str(), ios::binary);
     if (!in) { cout << "[!] Cannot open file.\n"; return; }
@@ -334,7 +345,6 @@ void hideInvisibleWatermark(const string& inputFile, const string& outputFile, c
     cout << "[+] AES-encrypted watermark hidden in: " << outputFile << endl;
 }
 
-// --- 3. EXTRACT & DECRYPT ---
 void extractInvisibleWatermark(const string& stegoFile, const string& keyStr) {
     ifstream in(stegoFile.c_str(), ios::binary);
     if (!in) { cout << "[!] Cannot open file.\n"; return; }
@@ -357,9 +367,9 @@ void extractInvisibleWatermark(const string& stegoFile, const string& keyStr) {
         char c = 0;
         for (int j = 0; j < 8; j++) c = (char)((c << 1) | (bitsStr[i+j] - '0'));
         cipherPlusDelim += c;
-        if (cipherPlusDelim.size() >= 3 &&
-            cipherPlusDelim.substr(cipherPlusDelim.size() - 3) == "###") {
-            cipherPlusDelim = cipherPlusDelim.substr(0, cipherPlusDelim.size() - 3);
+        if (cipherPlusDelim.size() >= 9 &&
+            cipherPlusDelim.substr(cipherPlusDelim.size() - 9) == "###END###") {
+            cipherPlusDelim = cipherPlusDelim.substr(0, cipherPlusDelim.size() - 9);
             break;
         }
     }
